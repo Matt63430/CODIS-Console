@@ -1,0 +1,32 @@
+name: CODIS Update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilation:
+    runs-on: windows-latest
+
+    steps:
+      - name: Recuperer les fichiers
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Installer PyInstaller
+        run: python -m pip install pyinstaller pyserial
+
+      - name: Compiler CODIS
+        run: python -m PyInstaller --onefile --windowed --name CODIS --add-data "jeu.html;." birdy_control.py
+
+      - name: Enregistrer CODIS.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: CODIS-Windows
+          path: dist/CODIS.exe
