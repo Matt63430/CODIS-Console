@@ -24,12 +24,12 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (72, 0)
+CODIS_VERSION = (72, 1)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
 def find_update():
-    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.0", "Accept": "application/vnd.github+json"})
+    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.1", "Accept": "application/vnd.github+json"})
     with urlopen(req, timeout=8) as response:
         data = json.loads(response.read(2000000))
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", data.get("tag_name", ""))
@@ -49,7 +49,7 @@ def download_update(info):
     folder = Path(tempfile.mkdtemp(prefix="codis-update-")); target = folder / "CODIS_Setup.exe"
     h = hashlib.sha256(); count = 0
     try:
-        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.0"}), timeout=30) as r, target.open("wb") as f:
+        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.1"}), timeout=30) as r, target.open("wb") as f:
             if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS requis")
             while chunk := r.read(65536):
                 count += len(chunk)
@@ -245,7 +245,7 @@ class BirdyControl(tk.Tk):
         tk.Label(top, text="VERSION 3.0  •  MODE DÉMONSTRATION",
                  bg="#142235", fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="right", padx=24)
 
-        tk.Button(top, text="CODIS Update • 72.0", command=lambda: self.check_update(True)).pack(side="right", padx=8)
+        tk.Button(top, text="CODIS Update • 72.1", command=lambda: self.check_update(True)).pack(side="right", padx=8)
 
         main = tk.Frame(self, bg=BG)
         main.pack(fill="both", expand=True)
