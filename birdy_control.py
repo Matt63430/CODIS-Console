@@ -24,12 +24,12 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (72, 4)
+CODIS_VERSION = (72, 4, 1)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
 def find_update():
-    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.4", "Accept": "application/vnd.github+json"})
+    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.4.1", "Accept": "application/vnd.github+json"})
     with urlopen(req, timeout=8) as response:
         data = json.loads(response.read(2000000))
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", data.get("tag_name", ""))
@@ -49,7 +49,7 @@ def download_update(info):
     folder = Path(tempfile.mkdtemp(prefix="codis-update-")); target = folder / "CODIS_Setup.exe"
     h = hashlib.sha256(); count = 0
     try:
-        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.4"}), timeout=30) as r, target.open("wb") as f:
+        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.4.1"}), timeout=30) as r, target.open("wb") as f:
             if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS requis")
             while chunk := r.read(65536):
                 count += len(chunk)
@@ -133,7 +133,7 @@ class BirdyControl(tk.Tk):
     def start_link(self):
         app = self
         html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
-        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><title>CODIS — Connexion</title><style>body{background:#101923;color:#e5edf6;font:16px Segoe UI,Arial;display:grid;place-items:center;min-height:95vh}main{width:min(440px,90vw);background:#1b2c40;padding:24px;border-radius:14px}button,input{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:12px;border-radius:6px;border:1px solid #567;background:#263e55;color:white}button{cursor:pointer}</style><main><h1>CODIS Console V72.4</h1><h2>Espace joueur local</h2><form id="f"><label>Pseudonyme<input id="name" maxlength="24" required autocomplete="username"></label><label>Mot de passe<input id="pw" type="password" maxlength="128" minlength="8" required autocomplete="current-password"></label><button type="submit">Se connecter</button><button type="button" id="create">Créer un compte</button></form><p id="status" role="status"></p><small>Compte local uniquement. Les anciens profils sans mot de passe peuvent être protégés à leur première connexion. Utilise un mot de passe différent de tes comptes Internet.</small></main><script>const $=id=>document.getElementById(id);async function go(action){if(!$(\'f\').reportValidity())return;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action,name:$(\'name\').value,password:$(\'pw\').value})});if(!r.ok)throw Error();location.search=\'?profil=\'+encodeURIComponent((await r.json()).session)}catch(e){$(\'status\').textContent=\'Connexion impossible : vérifie les informations ou réessaie.\'}}$(\'f\').onsubmit=e=>{e.preventDefault();go(\'login\')};$(\'create\').onclick=()=>go(\'create\');</script></html>'
+        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><title>CODIS — Connexion</title><style>body{background:#101923;color:#e5edf6;font:16px Segoe UI,Arial;display:grid;place-items:center;min-height:95vh}main{width:min(440px,90vw);background:#1b2c40;padding:24px;border-radius:14px}button,input{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:12px;border-radius:6px;border:1px solid #567;background:#263e55;color:white}button{cursor:pointer}</style><main><h1>CODIS Console V72.4.1</h1><h2>Espace joueur local</h2><form id="f"><label>Pseudonyme<input id="name" maxlength="24" required autocomplete="username"></label><label>Mot de passe<input id="pw" type="password" maxlength="128" minlength="8" required autocomplete="current-password"></label><button type="submit">Se connecter</button><button type="button" id="create">Créer un compte</button></form><p id="status" role="status"></p><small>Compte local uniquement. Les anciens profils sans mot de passe peuvent être protégés à leur première connexion. Utilise un mot de passe différent de tes comptes Internet.</small></main><script>const $=id=>document.getElementById(id);async function go(action){if(!$(\'f\').reportValidity())return;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action,name:$(\'name\').value,password:$(\'pw\').value})});const data=await r.json();if(!r.ok)throw Error(data.error);location.search=\'?profil=\'+encodeURIComponent(data.session)}catch(e){$(\'status\').textContent=e.message||\'Connexion impossible.\'}}$(\'f\').onsubmit=e=>{e.preventDefault();go(\'login\')};$(\'create\').onclick=()=>go(\'create\');</script></html>'
         saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
         lock = threading.Lock()
         def read_saves(saves):
@@ -160,12 +160,19 @@ class BirdyControl(tk.Tk):
                     from urllib.parse import parse_qs
                     ident = parse_qs(urlsplit(self.path).query).get("profil", [""])[0]
                     with lock: profile_id = sessions.get(ident)
-                    page = html.replace("__PROFILE_ID__", profile_id) if profile_id else gate
+                    page = html if profile_id else gate
                     self.reply(page.encode(), "text/html; charset=utf-8")
                 elif path == "/" + app.token + "/acks": self.reply(json.dumps(list(app.confirmed.copy())).encode())
                 elif path == "/" + app.token + "/profiles":
                     try:
                         self.reply(b"[]")
+                    except Exception: self.reply(b"{}", code=500)
+                elif path == "/" + app.token + "/state":
+                    try:
+                        with lock:
+                            target = self.profile_saves().with_name("etat.json")
+                            data = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+                        self.reply(json.dumps(data).encode())
                     except Exception: self.reply(b"{}", code=500)
                 elif path == "/" + app.token + "/saves":
                     try:
@@ -190,11 +197,12 @@ class BirdyControl(tk.Tk):
                             data = read_profiles()
                             item = next((x for x in data if x["name"].casefold() == name.casefold()), None)
                             if v.get("action") == "create":
-                                if item or len(data) >= 20: raise ValueError()
+                                if item: raise ValueError("Ce pseudonyme existe déjà. Utilise Se connecter.")
+                                if len(data) >= 20: raise ValueError("Limite de 20 profils atteinte.")
                                 item = {"id": uuid.uuid4().hex, "name": name}; data.append(item)
-                            elif v.get("action") != "login" or not item: raise ValueError()
+                            elif v.get("action") != "login" or not item: raise ValueError("Profil introuvable. Crée un compte.")
                             if "hash" in item:
-                                if not secrets.compare_digest(item["hash"], password_hash(password, item["salt"])): raise ValueError()
+                                if not secrets.compare_digest(item["hash"], password_hash(password, item["salt"])): raise ValueError("Mot de passe incorrect.")
                             else:
                                 item["salt"] = secrets.token_hex(16); item["hash"] = password_hash(password, item["salt"])
                                 profiles.parent.mkdir(parents=True, exist_ok=True)
@@ -202,6 +210,22 @@ class BirdyControl(tk.Tk):
                                 tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8"); tmp.replace(profiles)
                             session = secrets.token_hex(32); sessions[session] = item["id"]
                         self.reply(json.dumps({"session":session}).encode())
+                    except ValueError as e: self.reply(json.dumps({"error":str(e) or "Pseudonyme de 2 à 24 caractères et mot de passe de 8 caractères minimum."}).encode(), code=400)
+                    except Exception: self.reply(json.dumps({"error":"Impossible de lire ou enregistrer les profils sur le PC."}).encode(), code=500)
+                    return
+                if self.path == "/" + app.token + "/state":
+                    try:
+                        n = int(self.headers.get("Content-Length", 0))
+                        if not 0 < n <= 12000000: raise ValueError()
+                        data = json.loads(self.rfile.read(n))
+                        if not isinstance(data, dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in data.items()): raise ValueError()
+                        with lock:
+                            target = self.profile_saves().with_name("etat.json")
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = target.with_suffix(".tmp")
+                            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                            tmp.replace(target)
+                        self.reply(b"{}")
                     except Exception: self.reply(b"{}", code=400)
                     return
                 if self.path == "/" + app.token + "/saves":
@@ -298,7 +322,7 @@ class BirdyControl(tk.Tk):
         tk.Label(top, text="VERSION 3.0  •  MODE DÉMONSTRATION",
                  bg="#142235", fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="right", padx=24)
 
-        tk.Button(top, text="CODIS Update • 72.4", command=lambda: self.check_update(True)).pack(side="right", padx=8)
+        tk.Button(top, text="CODIS Update • 72.4.1", command=lambda: self.check_update(True)).pack(side="right", padx=8)
 
         main = tk.Frame(self, bg=BG)
         main.pack(fill="both", expand=True)
