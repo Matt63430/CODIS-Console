@@ -4,8 +4,7 @@
 
 #define MyAppName "CODIS Console Ultimate"
 #ifndef MyAppVersion
-#define MyAppVersion "72.0"
-#endif
+#define MyAppVersion "72.1"
 #define MyAppPublisher "CODIS Studio"
 #define MyAppURL "https://matt63430.github.io/CODIS-Console/"
 #define MyAppExeName "CODIS.exe"
