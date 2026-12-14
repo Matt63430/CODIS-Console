@@ -25,8 +25,18 @@ jobs:
       - name: Compiler CODIS
         run: python -m PyInstaller --onefile --windowed --name CODIS --add-data "jeu.html;." birdy_control.py
 
-      - name: Enregistrer CODIS.exe
+      - name: Installer Inno Setup
+        run: choco install innosetup -y
+
+      - name: Creer installateur Windows
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /O"Output" CODIS_Setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Enregistrer installateur
         uses: actions/upload-artifact@v4
         with:
-          name: CODIS-Windows
-          path: dist/CODIS.exe
+          name: CODIS-Setup
+          path: Output/CODIS_Setup.exe
+          if-no-files-found: error
