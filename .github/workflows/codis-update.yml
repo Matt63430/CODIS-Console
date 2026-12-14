@@ -2,9 +2,14 @@ name: CODIS Update
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version du jeu (exemple : 72.0)"
+        required: true
+        default: "72.0"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   compilation:
@@ -30,8 +35,13 @@ jobs:
 
       - name: Creer installateur Windows
         shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /O"Output" CODIS_Setup.iss
+          if ($env:VERSION -notmatch '^\d+\.\d+(\.\d+)?$') {
+            throw "Version invalide"
+          }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" /O"Output" CODIS_Setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Enregistrer installateur
@@ -40,3 +50,10 @@ jobs:
           name: CODIS-Setup
           path: Output/CODIS_Setup.exe
           if-no-files-found: error
+
+      - name: Preparer la publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$env:VERSION" Output/CODIS_Setup.exe --draft --title "CODIS Console Ultimate V$env:VERSION" --generate-notes
