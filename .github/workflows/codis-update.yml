@@ -57,3 +57,17 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           gh release create "v$env:VERSION" Output/CODIS_Setup.exe --draft --title "CODIS Console Ultimate V$env:VERSION" --generate-notes
+      - name: Installer Butler
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://broth.itch.zone/butler/windows-amd64/LATEST/archive/default" -OutFile butler.zip
+          Expand-Archive butler.zip -DestinationPath butler -Force
+
+      - name: Publier sur itch.io
+        shell: pwsh
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          .\butler\butler.exe push Output/CODIS_Setup.exe matt63430/codis-console-ultimate:windows --userversion "$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
