@@ -5,7 +5,7 @@
 #define MyAppName "CODIS Console Ultimate"
 #ifndef MyAppVersion
 #define MyAppVersion "72.1"
-#define MyAppPublisher "CODIS Studio"
+#endif
 #define MyAppURL "https://matt63430.github.io/CODIS-Console/"
 #define MyAppExeName "CODIS.exe"
 #define DoubleAmp(Value) StringChange(Value, "&", "&&")
