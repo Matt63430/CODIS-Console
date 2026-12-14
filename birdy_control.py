@@ -1,0 +1,532 @@
+import tkinter as tk
+import json, threading, queue, webbrowser, os, subprocess
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+import secrets
+from urllib.request import Request, urlopen
+import re, hashlib, tempfile
+from tkinter import ttk, messagebox, filedialog
+from datetime import datetime
+import csv, random
+
+try:
+    from serial.tools import list_ports
+except Exception:
+    list_ports = None
+
+BG = "#0e1724"
+PANEL = "#182638"
+PANEL2 = "#21354b"
+TEXT = "#eef4fb"
+MUTED = "#9aadc2"
+BLUE = "#2784b8"
+GREEN = "#3a9b70"
+AMBER = "#d69a43"
+
+CODIS_VERSION = (72, 0)
+RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
+RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
+
+def find_update():
+    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.0", "Accept": "application/vnd.github+json"})
+    with urlopen(req, timeout=8) as response:
+        data = json.loads(response.read(2000000))
+    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", data.get("tag_name", ""))
+    if not match or data.get("draft") or data.get("prerelease"):
+        return None
+    version = tuple(int(x or 0) for x in match.groups())
+    if version <= (*CODIS_VERSION, 0): return None
+    if not any(a.get("name") == "CODIS_Setup.exe" for a in data.get("assets", [])): return None
+    asset = next(a for a in data["assets"] if a.get("name") == "CODIS_Setup.exe")
+    return (data["tag_name"], asset.get("digest", ""), asset.get("size", 0))
+
+def download_update(info):
+    tag, digest, size = info
+    if not re.fullmatch(r"v?\d+\.\d+(?:\.\d+)?", tag) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest or "") or not 0 < size <= 250_000_000:
+        raise ValueError("Métadonnées de vérification indisponibles")
+    url = RELEASE_PAGE.rsplit("/", 1)[0] + "/download/" + tag + "/CODIS_Setup.exe"
+    folder = Path(tempfile.mkdtemp(prefix="codis-update-")); target = folder / "CODIS_Setup.exe"
+    h = hashlib.sha256(); count = 0
+    try:
+        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.0"}), timeout=30) as r, target.open("wb") as f:
+            if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS requis")
+            while chunk := r.read(65536):
+                count += len(chunk)
+                if count > size: raise ValueError("Taille incorrecte")
+                h.update(chunk); f.write(chunk)
+        if count != size or "sha256:" + h.hexdigest() != digest: raise ValueError("Intégrité incorrecte")
+        return target
+    except Exception:
+        target.unlink(missing_ok=True); folder.rmdir(); raise
+
+
+class BirdyControl(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Birdy Control 3.0 — Démonstration")
+        self.geometry("1180x760")
+        self.minsize(980, 650)
+        self.configure(bg=BG)
+        self.simulation = False
+        self.battery = 86
+        self.signal = 4
+        self.device_name = "Birdy 4G-LTE"
+        self.messages = [
+            ["14/12/2026 09:42", "Centre", "Test de communication — démonstration", "Reçu"],
+            ["14/12/2026 09:18", "Équipe 02", "Arrivée sur site", "Reçu"],
+            ["13/12/2026 17:05", "Centre", "Fin de service", "Archivé"],
+        ]
+        self.pager_on = True
+        self.sound = True
+        self.pager_index = 0
+        self.pager_menu = 0
+        self.tone_mode = 0
+        self._style()
+        self._layout()
+        self.show_page("Accueil")
+        self.inbox = queue.Queue()
+        self.ack_inbox = queue.Queue()
+        self.linked = {}
+        self.confirmed = set()
+        self.token = secrets.token_urlsafe(24)
+        self.start_link()
+        self.after(250, self.poll_link)
+        self.after(600, self.open_game)
+        self.update_results = queue.Queue()
+        self.update_busy = False
+        self.after(1500, self.check_update)
+        self.after(300, self.poll_update)
+
+    def check_update(self, manual=False):
+        if self.update_busy: return
+        self.update_busy = True
+        def worker():
+            try: self.update_results.put((manual, find_update(), False))
+            except Exception: self.update_results.put((manual, None, True))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def poll_update(self):
+        try:
+            manual, version, error = self.update_results.get_nowait()
+        except queue.Empty: pass
+        else:
+            self.update_busy = False
+            if manual == "download":
+                if error: messagebox.showerror("CODIS Update", "Téléchargement ou vérification impossible. Aucun installateur lancé.")
+                elif messagebox.askyesno("CODIS Update", "Fichier vérifié. Sauvegarde ta partie et ferme la fenêtre du jeu avant de confirmer. Lancer l’installateur et fermer Birdy Control ?"):
+                    try:
+                        subprocess.Popen([str(version)])
+                        self.destroy(); return
+                    except OSError: messagebox.showerror("CODIS Update", "Impossible de lancer l’installateur.")
+            elif version:
+                if messagebox.askyesno("CODIS Update", f"Version {version[0]} disponible.\nTélécharger depuis GitHub et vérifier SHA-256 ?"):
+                    self.update_busy = True
+                    def worker():
+                        try: self.update_results.put(("download", download_update(version), False))
+                        except Exception: self.update_results.put(("download", None, True))
+                    threading.Thread(target=worker, daemon=True).start()
+            elif manual:
+                messagebox.showinfo("CODIS Update", "Vérification indisponible. Réessaie plus tard." if error else "Aucune nouvelle version stable disponible.")
+        self.after(300, self.poll_update)
+
+    def start_link(self):
+        app = self
+        html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
+        saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
+        lock = threading.Lock()
+        def read_saves():
+            if not saves.exists(): return []
+            return json.loads(saves.read_text(encoding="utf-8"))
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self, data, kind="application/json", code=200):
+                self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(data)
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                if path == "/" + app.token + "/": self.reply(html.encode(), "text/html; charset=utf-8")
+                elif path == "/" + app.token + "/acks": self.reply(json.dumps(list(app.confirmed.copy())).encode())
+                elif path == "/" + app.token + "/saves":
+                    try:
+                        with lock: data = read_saves()
+                        self.reply(json.dumps(data).encode())
+                    except Exception: self.reply(b"{}", code=500)
+                else: self.reply(b"{}", code=404)
+            def do_POST(self):
+                if self.path == "/" + app.token + "/saves":
+                    try:
+                        n = int(self.headers.get("Content-Length", 0))
+                        if not 0 < n <= 12000000: raise ValueError()
+                        v = json.loads(self.rfile.read(n))
+                        with lock:
+                            data = read_saves()
+                            if v.get("action") == "delete":
+                                data = [x for x in data if x["id"] != v["id"]]
+                            else:
+                                item = v["item"]
+                                if not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", item["id"]): raise ValueError()
+                                if not isinstance(item["state"], dict): raise ValueError()
+                                data = [x for x in data if x["id"] != item["id"]]
+                                if len(data) >= 30: raise ValueError()
+                                data.append(item)
+                            saves.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = saves.with_suffix(".tmp")
+                            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                            tmp.replace(saves)
+                        self.reply(b"{}")
+                    except Exception: self.reply(b"{}", code=400)
+                    return
+                if self.path not in ("/" + app.token + "/message", "/" + app.token + "/ack"): self.reply(b"{}", code=404); return
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    if not 0 < n <= 8192: raise ValueError()
+                    v = json.loads(self.rfile.read(n))
+                    if not isinstance(v["id"], str): raise ValueError()
+                    if self.path.endswith("/ack"):
+                        app.ack_inbox.put(v["id"][:100])
+                    else:
+                        if not isinstance(v["text"], str): raise ValueError()
+                        app.inbox.put((v["id"][:100], v["text"][:500]))
+                    self.reply(b"{}")
+                except Exception: self.reply(b"{}", code=400)
+            def log_message(self, *args): pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.game_url = f"http://127.0.0.1:{self.server.server_port}/{self.token}/"
+
+    def open_game(self):
+        candidates = [Path(os.environ.get(k, "")) / "Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if os.environ.get(k)]
+        edge = next((p for p in candidates if p.is_file()), None)
+        if edge:
+            subprocess.Popen([str(edge), "--app=" + self.game_url, "--start-maximized"])
+        else:
+            webbrowser.open(self.game_url)
+
+    def poll_link(self):
+        changed = False
+        while not self.inbox.empty():
+            key, text = self.inbox.get_nowait()
+            if key in self.linked: continue
+            m = [datetime.now().strftime("%d/%m/%Y %H:%M"), "Secours Manager (jeu)", text, "Acquitté" if key in self.confirmed else "Non lu"]
+            self.linked[key] = m
+            self.messages.insert(0, m)
+            self.pager_index = 0; self.pager_menu = 1
+            self.battery = max(0, self.battery-1)
+            changed = True
+        received = changed
+        while not self.ack_inbox.empty():
+            key = self.ack_inbox.get_nowait()
+            self.confirmed.add(key)
+            if key in self.linked:
+                self.linked[key][3] = "Acquitté"
+            changed = True
+        if changed:
+            if received and self.sound and self.pager_on: self.pager_ring()
+            if self.current_page == "Birdy virtuel": self.draw_pager()
+            elif self.current_page in ("Messages", "Accueil"): self.show_page(self.current_page)
+            self.status.config(text="Synchronisation jeu • simulation locale")
+        self.after(250, self.poll_link)
+
+    def _style(self):
+        s = ttk.Style(self)
+        s.theme_use("clam")
+        s.configure("Treeview", background=PANEL, foreground=TEXT,
+                    fieldbackground=PANEL, rowheight=31, borderwidth=0)
+        s.configure("Treeview.Heading", background=PANEL2, foreground=TEXT,
+                    font=("Segoe UI", 10, "bold"), relief="flat")
+        s.map("Treeview", background=[("selected", "#285b82")])
+        s.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=TEXT)
+
+    def _layout(self):
+        top = tk.Frame(self, bg="#142235", height=72)
+        top.pack(fill="x")
+        top.pack_propagate(False)
+        tk.Label(top, text="BIRDY CONTROL", bg="#142235", fg=TEXT,
+                 font=("Segoe UI", 20, "bold")).pack(side="left", padx=24)
+        tk.Label(top, text="VERSION 3.0  •  MODE DÉMONSTRATION",
+                 bg="#142235", fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="right", padx=24)
+
+        tk.Button(top, text="CODIS Update • 72.0", command=lambda: self.check_update(True)).pack(side="right", padx=8)
+
+        main = tk.Frame(self, bg=BG)
+        main.pack(fill="both", expand=True)
+        side = tk.Frame(main, bg="#111e2d", width=210)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Label(side, text="NAVIGATION", bg="#111e2d", fg=MUTED,
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=18, pady=(22, 10))
+        for page in ["Accueil", "Lancer le jeu", "Birdy virtuel", "Messages", "GPS", "Connexion USB", "Paramètres", "Journal", "À propos"]:
+            tk.Button(side, text=page, anchor="w", padx=16, pady=11,
+                      bg="#1a2a3d", fg=TEXT, activebackground="#285276",
+                      activeforeground="white", relief="flat", bd=0,
+                      font=("Segoe UI", 10),
+                      command=lambda p=page: self.show_page(p)).pack(fill="x", padx=9, pady=3)
+        self.area = tk.Frame(main, bg=BG)
+        self.area.pack(side="left", fill="both", expand=True, padx=25, pady=22)
+        foot = tk.Frame(self, bg="#142235", height=30)
+        foot.pack(fill="x")
+        foot.pack_propagate(False)
+        self.status = tk.Label(foot, text="Prêt • Aucune communication avec un appareil",
+                               bg="#142235", fg=MUTED, font=("Segoe UI", 9))
+        self.status.pack(side="left", padx=16, pady=5)
+
+    def clear(self):
+        for w in self.area.winfo_children():
+            w.destroy()
+
+    def heading(self, title, subtitle):
+        tk.Label(self.area, text=title, bg=BG, fg=TEXT,
+                 font=("Segoe UI", 22, "bold")).pack(anchor="w")
+        tk.Label(self.area, text=subtitle, bg=BG, fg=MUTED,
+                 font=("Segoe UI", 10)).pack(anchor="w", pady=(3, 18))
+
+    def panel(self, parent=None):
+        return tk.Frame(parent or self.area, bg=PANEL, padx=18, pady=16)
+
+    def show_page(self, page):
+        if page == "Lancer le jeu":
+            self.open_game(); return
+        self.current_page = page
+        self.clear()
+        getattr(self, "page_" + {
+            "Accueil":"home", "Birdy virtuel":"pager", "Messages":"messages", "GPS":"gps",
+            "Connexion USB":"usb", "Paramètres":"settings",
+            "Journal":"logs", "À propos":"about"
+        }[page])()
+
+    def page_pager(self):
+        self.heading("Birdy virtuel", "Simulation locale • aucun réseau réel")
+        layout = tk.Frame(self.area, bg=BG); layout.pack(fill="both", expand=True)
+        device = tk.Frame(layout, bg="#303236", padx=18, pady=18)
+        device.pack(side="left", fill="both", expand=True, padx=(0,12))
+        self.lcd = tk.Label(device, bg="#a5b49b", fg="#23372b", font=("Consolas", 13, "bold"), width=27, height=9, wraplength=280, justify="center")
+        self.lcd.pack(fill="x", padx=24, pady=12)
+        tk.Label(device,text="●  INDICATEUR SIMULÉ",bg="#303236",fg="#86ce9b").pack()
+        tk.Label(device, text="Birdy 4G LTE  •  SIMULATOR", bg="#303236", fg="white", font=("Segoe UI",10,"bold")).pack(pady=12)
+        keys = tk.Frame(device,bg="#303236"); keys.pack()
+        for label, row, col, action in [("▲",0,1,lambda:self.navigate(-1)),("◀",1,0,lambda:self.navigate(-1)),("OK",1,1,self.pager_ok),("▶",1,2,lambda:self.navigate(1)),("▼",2,1,lambda:self.navigate(1)),("Retour",2,2,self.pager_back)]:
+            tk.Button(keys,text=label,command=action,width=7,bg=PANEL2,fg=TEXT).grid(row=row,column=col,padx=3,pady=3)
+        console=self.panel(layout); console.pack(side="left",fill="both",expand=True)
+        tk.Label(console,text="Console de test",bg=PANEL,fg=TEXT,font=("Segoe UI",13,"bold")).pack(anchor="w")
+        tk.Label(console,text="Expéditeur",bg=PANEL,fg=MUTED).pack(anchor="w",pady=(12,3))
+        sender=tk.Entry(console); sender.insert(0,"Centre de test"); sender.pack(fill="x")
+        tk.Label(console,text="Message simulé",bg=PANEL,fg=MUTED).pack(anchor="w",pady=(12,3))
+        msg=tk.Text(console,height=4,width=28,wrap="word"); msg.insert("1.0","Essai de fonctionnement."); msg.pack(fill="x")
+        def send():
+            text=msg.get("1.0","end").strip()
+            if not self.pager_on or not text:
+                messagebox.showwarning("Simulation","Allume le Birdy et saisis un message."); return
+            self.messages.insert(0,[datetime.now().strftime("%d/%m/%Y %H:%M"),sender.get().strip() or "Test",text[:240],"Non lu"])
+            self.pager_index=0; self.pager_menu=1; self.battery=max(0,self.battery-1)
+            if self.sound: self.pager_ring()
+            self.status.config(text="Message simulé reçu")
+            self.draw_pager()
+        for label,action in [("Envoyer le message",send),("Marche / arrêt",self.pager_power),("Activer / couper le son",self.pager_sound),("Recharger",self.pager_charge),("Changer la sonnerie",self.change_tone),("Historique des messages",lambda:self.show_page("Messages"))]:
+            tk.Button(console,text=label,command=action,bg=BLUE,fg="white",relief="flat",pady=6).pack(fill="x",pady=(7,0))
+        self.draw_pager()
+
+    def pager_ring(self):
+        for i in range(self.tone_mode + 1): self.after(i * 220, self.bell)
+
+    def change_tone(self):
+        self.tone_mode = (self.tone_mode + 1) % 3
+        self.status.config(text=f"Sonnerie {self.tone_mode + 1}")
+        if self.sound and self.pager_on: self.pager_ring()
+
+    def draw_pager(self):
+        if not self.pager_on: text="APPAREIL ÉTEINT"
+        else:
+            m=self.messages[self.pager_index] if self.messages else None
+            screens=[f"BIRDY 4G-LTE\n{datetime.now():%d/%m/%Y}\n{sum(m[3]=='Non lu' for m in self.messages)} non lu(s)", (f"{m[1]}\n{m[2]}\n{m[3]} • {self.pager_index+1}/{len(self.messages)}" if m else "Aucun message"),"GPS\nPosition simulée",f"RÉSEAU SIMULÉ\n{self.signal}/5",f"BATTERIE\n{self.battery} %",f"SON\n{'Activé' if self.sound else 'Désactivé'}"]
+            text=f"4G SIM   {datetime.now():%H:%M}   {self.battery}%\n\n"+screens[self.pager_menu]
+        self.lcd.config(text=text)
+
+    def navigate(self,step):
+        if self.pager_on: self.pager_menu=(self.pager_menu+step)%6; self.draw_pager()
+
+    def pager_ok(self):
+        if not self.pager_on: return
+        if self.pager_menu==1 and self.messages:
+            m=self.messages[self.pager_index]
+            if m[3] not in ("Acquitté","Archivé"):
+                m[3]="Acquitté"
+                for key, item in self.linked.items():
+                    if item is m: self.confirmed.add(key)
+                self.status.config(text="Confirmation de lecture simulée")
+            else: self.pager_index=(self.pager_index+1)%len(self.messages)
+        elif self.pager_menu==5: self.sound=not self.sound
+        else: self.pager_menu=1
+        self.draw_pager()
+
+    def pager_back(self):
+        self.pager_menu=0; self.draw_pager()
+
+    def pager_power(self):
+        self.pager_on=not self.pager_on; self.draw_pager()
+
+    def pager_sound(self):
+        self.sound=not self.sound; self.pager_menu=5; self.draw_pager()
+
+    def pager_charge(self):
+        self.battery=100; self.pager_menu=4; self.draw_pager()
+
+    def page_home(self):
+        self.heading("Tableau de bord", "Vue d'ensemble • valeurs simulées tant qu'aucun appareil n'est connecté")
+        cards = tk.Frame(self.area, bg=BG)
+        cards.pack(fill="x")
+        for title, val, sub, color in [
+            ("APPAREIL", self.device_name, "Profil local", BLUE),
+            ("BATTERIE", f"{self.battery} %", "Simulation", GREEN),
+            ("RÉSEAU", f"{self.signal}/5", "Signal simulé", BLUE),
+            ("LIAISON", "Simulation" if self.simulation else "Hors ligne", "USB non piloté", AMBER),
+        ]:
+            c = self.panel(cards)
+            c.pack(side="left", fill="x", expand=True, padx=(0, 10))
+            tk.Label(c, text=title, bg=PANEL, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(c, text=val, bg=PANEL, fg=color, font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=7)
+            tk.Label(c, text=sub, bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+        p = self.panel()
+        p.pack(fill="x", pady=18)
+        tk.Label(p, text="Mode de fonctionnement", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        tk.Label(p, text="Le mode démonstration permet de parcourir les écrans et de tester les fonctions locales. "
+                 "Il ne reproduit pas le protocole radio ou propriétaire du Birdy.",
+                 bg=PANEL, fg=MUTED, wraplength=800, justify="left").pack(anchor="w", pady=8)
+        tk.Button(p, text="Démarrer la simulation" if not self.simulation else "Arrêter la simulation",
+                  command=self.toggle_sim, bg=BLUE, fg="white", relief="flat",
+                  padx=16, pady=9).pack(anchor="w")
+        recent = self.panel()
+        recent.pack(fill="both", expand=True)
+        tk.Label(recent, text="Derniers messages de démonstration", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        for m in self.messages[:4]:
+            tk.Label(recent, text=f"• {m[0]}  |  {m[1]} : {m[2]}",
+                     bg=PANEL, fg="#cbd7e5", wraplength=820, justify="left").pack(anchor="w", pady=5)
+
+    def toggle_sim(self):
+        self.simulation = not self.simulation
+        self.status.config(text="Simulation locale active — aucune liaison matérielle" if self.simulation
+                           else "Simulation arrêtée — aucune liaison matérielle")
+        self.show_page("Accueil")
+
+    def page_messages(self):
+        self.heading("Messages", "Jeu de données de démonstration — aucun message réel n'est lu")
+        bar = tk.Frame(self.area, bg=BG); bar.pack(fill="x", pady=(0, 12))
+        tk.Button(bar, text="Envoyer au Birdy", command=lambda: self.show_page("Birdy virtuel"),
+                  bg=BLUE, fg="white", relief="flat", padx=13, pady=8).pack(side="left")
+        tk.Button(bar, text="Exporter CSV", command=self.export,
+                  bg=GREEN, fg="white", relief="flat", padx=13, pady=8).pack(side="left", padx=8)
+        tree = ttk.Treeview(self.area, columns=("date","from","message","state"), show="headings")
+        for col, title, width in [("date","Date",155),("from","Expéditeur",130),
+                                  ("message","Message",560),("state","État",100)]:
+            tree.heading(col, text=title); tree.column(col, width=width, anchor="w")
+        for m in self.messages: tree.insert("", "end", values=m)
+        tree.pack(fill="both", expand=True)
+
+    def add_message(self):
+        sender, msg = random.choice([
+            ("Centre", "Contrôle périodique effectué"),
+            ("Équipe 01", "Déplacement terminé"),
+            ("Centre", "Merci de confirmer la réception"),
+            ("Équipe 03", "Message de test"),
+        ])
+        self.messages.insert(0, [datetime.now().strftime("%d/%m/%Y %H:%M"), sender, msg, "Simulation"])
+        self.show_page("Messages")
+
+    def export(self):
+        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV","*.csv")],
+                                            initialfile="birdy_messages_demo.csv")
+        if not path: return
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["Date","Expéditeur","Message","État"]); w.writerows(self.messages)
+        messagebox.showinfo("Export", "Fichier CSV exporté.")
+
+    def page_gps(self):
+        self.heading("GPS", "Position illustrative uniquement — ne correspond pas à une position suivie")
+        p = self.panel(); p.pack(fill="x")
+        for k,v in [("Latitude de démonstration","45.7790° N"),("Longitude de démonstration","3.2480° E"),
+                    ("Fix GPS réel","Non disponible"),("Dernière mise à jour","Donnée simulée")]:
+            r=tk.Frame(p,bg=PANEL); r.pack(fill="x",pady=10)
+            tk.Label(r,text=k,bg=PANEL,fg=MUTED).pack(side="left")
+            tk.Label(r,text=v,bg=PANEL,fg=TEXT,font=("Segoe UI",10,"bold")).pack(side="right")
+        tk.Label(self.area,text="La réception GPS réelle nécessitera l'appareil et une interface technique documentée.",
+                 bg=BG,fg=AMBER,wraplength=800).pack(anchor="w",pady=15)
+
+    def page_usb(self):
+        self.heading("Préparation USB", "Détection indicative des ports série Windows — sans envoyer de commandes au Birdy")
+        p=self.panel(); p.pack(fill="x")
+        tk.Label(p,text="Ports détectés sur cet ordinateur",bg=PANEL,fg=TEXT,
+                 font=("Segoe UI",13,"bold")).pack(anchor="w")
+        self.port_list=tk.Listbox(p,bg=PANEL2,fg=TEXT,selectbackground=BLUE,
+                                  relief="flat",height=7,font=("Consolas",10))
+        self.port_list.pack(fill="x",pady=12)
+        row=tk.Frame(p,bg=PANEL); row.pack(anchor="w")
+        tk.Button(row,text="Rechercher les ports",command=self.scan_ports,bg=BLUE,fg="white",
+                  relief="flat",padx=13,pady=8).pack(side="left")
+        tk.Button(row,text="Installer le module de détection",command=self.show_install,
+                  bg=PANEL2,fg=TEXT,relief="flat",padx=13,pady=8).pack(side="left",padx=8)
+        self.scan_ports()
+        note=self.panel(); note.pack(fill="x",pady=16)
+        tk.Label(note,text="Limite importante",bg=PANEL,fg=AMBER,
+                 font=("Segoe UI",11,"bold")).pack(anchor="w")
+        tk.Label(note,text="La présence d'un port COM ne prouve pas qu'il s'agit du Birdy. Cette version ne connaît "
+                 "pas le protocole propriétaire, ne lit aucune donnée et n'écrit aucun réglage. "
+                 "Il faudra le support de programmation adapté et la documentation officielle.",
+                 bg=PANEL,fg=MUTED,wraplength=820,justify="left").pack(anchor="w",pady=7)
+
+    def scan_ports(self):
+        self.port_list.delete(0, "end")
+        if list_ports is None:
+            self.port_list.insert("end","Détection indisponible : module pyserial non installé.")
+            self.port_list.insert("end","Voir le bouton « Installer le module de détection ».")
+            return
+        ports=list(list_ports.comports())
+        if not ports:
+            self.port_list.insert("end","Aucun port série détecté.")
+        for p in ports:
+            self.port_list.insert("end", f"{p.device} — {p.description}")
+
+    def show_install(self):
+        messagebox.showinfo("Module optionnel",
+            "Pour activer la détection des ports :\n\n"
+            "Ouvrir PowerShell et exécuter :\npy -m pip install pyserial\n\n"
+            "Puis relancer Birdy Control.\nCette détection ne communique pas avec l'appareil.")
+
+    def page_settings(self):
+        self.heading("Paramètres", "Préférences locales de l'interface")
+        p=self.panel(); p.pack(fill="x")
+        tk.Label(p,text="Nom du profil",bg=PANEL,fg=MUTED).pack(anchor="w")
+        name=tk.Entry(p,bg=PANEL2,fg=TEXT,insertbackground=TEXT,relief="flat")
+        name.insert(0,self.device_name); name.pack(fill="x",ipady=8,pady=(5,16))
+        tk.Label(p,text="Profil matériel",bg=PANEL,fg=MUTED).pack(anchor="w")
+        model=ttk.Combobox(p,values=["Birdy 4G-LTE (à confirmer)","Autre modèle / non défini"],state="readonly")
+        model.current(0); model.pack(fill="x",ipady=5,pady=(5,16))
+        def save():
+            self.device_name=name.get().strip() or "Birdy 4G-LTE"
+            messagebox.showinfo("Paramètres","Préférences locales enregistrées pour cette session.")
+        tk.Button(p,text="Enregistrer",command=save,bg=BLUE,fg="white",
+                  relief="flat",padx=14,pady=9).pack(anchor="w")
+
+    def page_logs(self):
+        self.heading("Journal", "Événements de l'application pendant cette session")
+        p=self.panel(); p.pack(fill="both",expand=True)
+        for line in ["Application démarrée en mode hors ligne.",
+                     "Aucune connexion à un appareil physique.",
+                     "Les messages et données GPS affichés sont des exemples.",
+                     "Aucune commande radio ou de programmation n'a été envoyée."]:
+            tk.Label(p,text="• "+line,bg=PANEL,fg="#cbd7e5").pack(anchor="w",pady=8)
+
+    def page_about(self):
+        self.heading("À propos", "Birdy Control 3.0 — prototype indépendant")
+        p=self.panel(); p.pack(fill="x")
+        txt=("Application de démonstration non officielle et non affiliée à TPL Systèmes. "
+             "Elle propose une interface locale, des données simulées, l'export CSV et une détection "
+             "facultative des ports série Windows. Elle ne pilote pas un Birdy réel. "
+             "Toute future intégration devra s'appuyer sur le matériel de programmation et la "
+             "documentation technique autorisée correspondant exactement au modèle.")
+        tk.Label(p,text=txt,bg=PANEL,fg=TEXT,wraplength=850,justify="left",
+                 font=("Segoe UI",11)).pack(anchor="w")
+        tk.Label(p,text="Version 3.0.0 • Windows 11 • Hors ligne",bg=PANEL,fg=MUTED).pack(anchor="w",pady=18)
+
+if __name__ == "__main__":
+    BirdyControl().mainloop()
