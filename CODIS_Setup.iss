@@ -25,7 +25,6 @@ WizardStyle=modern
 DisableWelcomePage=no
 WizardImageFile=setup-banner.bmp
 WizardSmallImageFile=setup-small.bmp
-SetupIconFile=setup-icon.ico
 CloseApplications=yes
 RestartApplications=no
 [Languages]
