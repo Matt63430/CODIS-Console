@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 import re, hashlib, tempfile
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
-import csv, random
+import csv, random, sqlite3
 
 try:
     from serial.tools import list_ports
@@ -24,7 +24,7 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (75, 0, 1)
+CODIS_VERSION = (75, 1, 0)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
@@ -59,6 +59,44 @@ def download_update(info):
         return target
     except Exception:
         target.unlink(missing_ok=True); folder.rmdir(); raise
+
+
+def credit_state(db, ident, legacy, data=None, revision=None):
+    """Local game snapshot and balance history, in one SQLite transaction."""
+    db.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db, timeout=10) as con:
+        con.execute("CREATE TABLE IF NOT EXISTS states (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS ledger (seq INTEGER PRIMARY KEY, id TEXT, stamp TEXT, delta INTEGER, balance INTEGER, reason TEXT)")
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT payload, revision FROM states WHERE id=?", (ident,)).fetchone()
+        def balance(state):
+            value = json.loads(state.get("codis-france-v9", "{}" )).get("money", 0)
+            if type(value) not in (int, float) or not 0 <= value <= 10**12 or int(value) != value:
+                raise ValueError("Solde invalide")
+            return int(value)
+        if row is None:
+            old = json.loads(legacy.read_text(encoding="utf-8")) if legacy.exists() else {}
+            rev = 0
+            con.execute("INSERT INTO states VALUES (?,?,?)", (ident, json.dumps(old), rev))
+            con.execute("INSERT INTO ledger(id,stamp,delta,balance,reason) VALUES (?,?,?,?,?)", (ident, datetime.now().isoformat(), balance(old), balance(old), "Migration / ouverture"))
+        else:
+            old, rev = json.loads(row[0]), row[1]
+        if data is not None:
+            if revision != rev: raise ValueError("Sauvegarde concurrente")
+            before, after = balance(old), balance(data)
+            daily = "codis-daily-722"
+            if data.get(daily) != old.get(daily):
+                if data.get(daily) != datetime.now().date().isoformat() or after != before + 250:
+                    raise ValueError("Récompense invalide")
+                reason = "Récompense quotidienne"
+            else: reason = "Variation du solde de jeu"
+            if before != after:
+                con.execute("INSERT INTO ledger(id,stamp,delta,balance,reason) VALUES (?,?,?,?,?)", (ident, datetime.now().isoformat(), after-before, after, reason))
+            rev += 1
+            con.execute("UPDATE states SET payload=?,revision=? WHERE id=?", (json.dumps(data, ensure_ascii=False), rev, ident))
+            old = data
+        history = con.execute("SELECT stamp,delta,balance,reason FROM ledger WHERE id=? ORDER BY seq DESC LIMIT 100", (ident,)).fetchall()
+        return old, rev, history
 
 
 class BirdyControl(tk.Tk):
@@ -133,7 +171,7 @@ class BirdyControl(tk.Tk):
     def start_link(self):
         app = self
         html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
-        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CODIS — Account Connect</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#23445e,#09111c 70%);color:#eaf3ff;font:16px Segoe UI,Arial}main{width:min(460px,94vw);padding:32px;background:#142334;border:1px solid #38536c;border-radius:20px;box-shadow:0 20px 70px #0008}h1{margin:8px 0}small,p{color:#aabed2}label{display:block;margin:14px 0}input:not([type=checkbox]),button{width:100%;padding:12px;border:1px solid #45617c;border-radius:8px;background:#0d1927;color:white;font:inherit}button{cursor:pointer;margin-top:8px;background:#236a9c}button.secondary{background:#20364a}input{margin-top:5px} [hidden]{display:none!important}#status{white-space:pre-wrap;overflow-wrap:anywhere}</style><main><small>CODIS CONSOLE ULTIMATE / V75.0.1</small><h1>Account Connect</h1><p id="heading">Connexion à ton espace joueur</p><form id="f"><label id="nick" hidden>Pseudonyme<input id="name" maxlength="24"></label><label>Adresse e-mail ou ancien pseudonyme<input id="identity" required maxlength="254" autocomplete="username"></label><label id="recovery" hidden>Code de récupération<input id="code" autocomplete="off"></label><label>Mot de passe<input id="pw" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label><label><input id="show" type="checkbox"> Afficher le mot de passe</label><label><input id="remember" type="checkbox"> Mémoriser mon identifiant sur ce PC</label><button id="submit">Se connecter</button></form><button class="secondary" id="create">Créer un compte</button><button class="secondary" id="reset">Mot de passe oublié</button><button class="secondary" id="login">Retour à la connexion</button><p id="status" role="status"></p><button id="continue" hidden>Accéder au jeu</button><small>Compte local. Aucun e-mail envoyé. Utilise un mot de passe propre au jeu. Conserve ton code de récupération hors du jeu.</small></main><script>const $=id=>document.getElementById(id);let mode=\'login\',session=\'\';function select(m){mode=m;$(\'nick\').hidden=m!==\'create\';$(\'name\').required=m===\'create\';$(\'recovery\').hidden=m!==\'reset\';$(\'code\').required=m===\'reset\';$(\'submit\').textContent={login:\'Se connecter\',create:\'Créer mon compte\',reset:\'Réinitialiser\'}[m];$(\'heading\').textContent=$(\'submit\').textContent;$(\'status\').textContent=\'\';$(\'pw\').autocomplete=m===\'login\'?\'current-password\':\'new-password\'}$(\'create\').onclick=()=>select(\'create\');$(\'reset\').onclick=()=>select(\'reset\');$(\'login\').onclick=()=>select(\'login\');$(\'show\').onchange=()=>{$(\'pw\').type=$(\'show\').checked?\'text\':\'password\'};function enter(){location.search=\'?profil=\'+encodeURIComponent(session)}$(\'continue\').onclick=enter;fetch(\'remember\').then(r=>r.json()).then(d=>{if(d.identity){$(\'identity\').value=d.identity;$(\'remember\').checked=true}}).catch(()=>{});$(\'f\').onsubmit=async e=>{e.preventDefault();$(\'submit\').disabled=true;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action:mode,name:$(\'name\').value,identity:$(\'identity\').value,password:$(\'pw\').value,code:$(\'code\').value,remember:$(\'remember\').checked})});const d=await r.json();if(!r.ok)throw Error(d.error);session=d.session;if(d.recovery){$(\'status\').textContent=\'Conserve ce code de récupération (affiché une seule fois) : \'+d.recovery;$(\'continue\').hidden=false;$(\'f\').hidden=true;for(const id of [\'create\',\'reset\',\'login\'])$(id).hidden=true}else enter()}catch(e){$(\'status\').textContent=e.message}finally{$(\'submit\').disabled=false}};</script></html>'
+        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CODIS — Account Connect</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#23445e,#09111c 70%);color:#eaf3ff;font:16px Segoe UI,Arial}main{width:min(460px,94vw);padding:32px;background:#142334;border:1px solid #38536c;border-radius:20px;box-shadow:0 20px 70px #0008}h1{margin:8px 0}small,p{color:#aabed2}label{display:block;margin:14px 0}input:not([type=checkbox]),button{width:100%;padding:12px;border:1px solid #45617c;border-radius:8px;background:#0d1927;color:white;font:inherit}button{cursor:pointer;margin-top:8px;background:#236a9c}button.secondary{background:#20364a}input{margin-top:5px} [hidden]{display:none!important}#status{white-space:pre-wrap;overflow-wrap:anywhere}</style><main><small>CODIS CONSOLE ULTIMATE / V75.1</small><h1>Account Connect</h1><p id="heading">Connexion à ton espace joueur</p><form id="f"><label id="nick" hidden>Pseudonyme<input id="name" maxlength="24"></label><label>Adresse e-mail ou ancien pseudonyme<input id="identity" required maxlength="254" autocomplete="username"></label><label id="recovery" hidden>Code de récupération<input id="code" autocomplete="off"></label><label>Mot de passe<input id="pw" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label><label><input id="show" type="checkbox"> Afficher le mot de passe</label><label><input id="remember" type="checkbox"> Mémoriser mon identifiant sur ce PC</label><button id="submit">Se connecter</button></form><button class="secondary" id="create">Créer un compte</button><button class="secondary" id="reset">Mot de passe oublié</button><button class="secondary" id="login">Retour à la connexion</button><p id="status" role="status"></p><button id="continue" hidden>Accéder au jeu</button><small>Compte local. Aucun e-mail envoyé. Utilise un mot de passe propre au jeu. Conserve ton code de récupération hors du jeu.</small></main><script>const $=id=>document.getElementById(id);let mode=\'login\',session=\'\';function select(m){mode=m;$(\'nick\').hidden=m!==\'create\';$(\'name\').required=m===\'create\';$(\'recovery\').hidden=m!==\'reset\';$(\'code\').required=m===\'reset\';$(\'submit\').textContent={login:\'Se connecter\',create:\'Créer mon compte\',reset:\'Réinitialiser\'}[m];$(\'heading\').textContent=$(\'submit\').textContent;$(\'status\').textContent=\'\';$(\'pw\').autocomplete=m===\'login\'?\'current-password\':\'new-password\'}$(\'create\').onclick=()=>select(\'create\');$(\'reset\').onclick=()=>select(\'reset\');$(\'login\').onclick=()=>select(\'login\');$(\'show\').onchange=()=>{$(\'pw\').type=$(\'show\').checked?\'text\':\'password\'};function enter(){location.search=\'?profil=\'+encodeURIComponent(session)}$(\'continue\').onclick=enter;fetch(\'remember\').then(r=>r.json()).then(d=>{if(d.identity){$(\'identity\').value=d.identity;$(\'remember\').checked=true}}).catch(()=>{});$(\'f\').onsubmit=async e=>{e.preventDefault();$(\'submit\').disabled=true;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action:mode,name:$(\'name\').value,identity:$(\'identity\').value,password:$(\'pw\').value,code:$(\'code\').value,remember:$(\'remember\').checked})});const d=await r.json();if(!r.ok)throw Error(d.error);session=d.session;if(d.recovery){$(\'status\').textContent=\'Conserve ce code de récupération (affiché une seule fois) : \'+d.recovery;$(\'continue\').hidden=false;$(\'f\').hidden=true;for(const id of [\'create\',\'reset\',\'login\'])$(id).hidden=true}else enter()}catch(e){$(\'status\').textContent=e.message}finally{$(\'submit\').disabled=false}};</script></html>'
         saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
         lock = threading.Lock()
         def read_saves(saves):
@@ -153,8 +191,10 @@ class BirdyControl(tk.Tk):
                 if not any(x["id"] == ident for x in read_profiles()): raise ValueError()
                 return saves.parent / "profils" / ident / "parties.json"
 
-            def reply(self, data, kind="application/json", code=200):
-                self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(data)
+            def reply(self, data, kind="application/json", code=200, revision=None):
+                self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Cache-Control", "no-store")
+                if revision is not None: self.send_header("X-CODIS-Revision", str(revision))
+                self.end_headers(); self.wfile.write(data)
             def do_GET(self):
                 path = urlsplit(self.path).path
                 if path == "/" + app.token + "/":
@@ -175,9 +215,16 @@ class BirdyControl(tk.Tk):
                     try:
                         with lock:
                             target = self.profile_saves().with_name("etat.json")
-                            data = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
-                        self.reply(json.dumps(data).encode())
+                            data, rev, history = credit_state(saves.parent / "credits.sqlite3", target.parent.name, target)
+                        self.reply(json.dumps(data).encode(), revision=rev)
                     except Exception: self.reply(b"{}", code=500)
+                elif path == "/" + app.token + "/credit-history":
+                    try:
+                        with lock:
+                            target = self.profile_saves().with_name("etat.json")
+                            _, _, history = credit_state(saves.parent / "credits.sqlite3", target.parent.name, target)
+                        self.reply(json.dumps(history).encode())
+                    except Exception: self.reply(b"{}", code=400)
                 elif path == "/" + app.token + "/saves":
                     try:
                         with lock: data = read_saves(self.profile_saves())
@@ -237,11 +284,8 @@ class BirdyControl(tk.Tk):
                         if not isinstance(data, dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in data.items()): raise ValueError()
                         with lock:
                             target = self.profile_saves().with_name("etat.json")
-                            target.parent.mkdir(parents=True, exist_ok=True)
-                            tmp = target.with_suffix(".tmp")
-                            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                            tmp.replace(target)
-                        self.reply(b"{}")
+                            _, rev, _ = credit_state(saves.parent / "credits.sqlite3", target.parent.name, target, data, int(self.headers.get("X-CODIS-Revision", "-1")))
+                        self.reply(b"{}", revision=rev)
                     except Exception: self.reply(b"{}", code=400)
                     return
                 if self.path == "/" + app.token + "/saves":
