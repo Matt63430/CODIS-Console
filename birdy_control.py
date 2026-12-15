@@ -24,12 +24,12 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (72, 5, 0)
+CODIS_VERSION = (73, 0, 0)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
 def find_update():
-    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/72.5", "Accept": "application/vnd.github+json"})
+    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/73.0", "Accept": "application/vnd.github+json"})
     with urlopen(req, timeout=8) as response:
         data = json.loads(response.read(2000000))
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", data.get("tag_name", ""))
@@ -49,7 +49,7 @@ def download_update(info):
     folder = Path(tempfile.mkdtemp(prefix="codis-update-")); target = folder / "CODIS_Setup.exe"
     h = hashlib.sha256(); count = 0
     try:
-        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/72.5"}), timeout=30) as r, target.open("wb") as f:
+        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/73.0"}), timeout=30) as r, target.open("wb") as f:
             if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS requis")
             while chunk := r.read(65536):
                 count += len(chunk)
@@ -133,7 +133,7 @@ class BirdyControl(tk.Tk):
     def start_link(self):
         app = self
         html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
-        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><title>CODIS — Connexion</title><style>body{background:#101923;color:#e5edf6;font:16px Segoe UI,Arial;display:grid;place-items:center;min-height:95vh}main{width:min(440px,90vw);background:#1b2c40;padding:24px;border-radius:14px}button,input{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:12px;border-radius:6px;border:1px solid #567;background:#263e55;color:white}button{cursor:pointer}</style><main><h1>CODIS Console V72.5</h1><h2>Espace joueur local</h2><form id="f"><label>Pseudonyme<input id="name" maxlength="24" required autocomplete="username"></label><label>Mot de passe<input id="pw" type="password" maxlength="128" minlength="8" required autocomplete="current-password"></label><button type="submit">Se connecter</button><button type="button" id="create">Créer un compte</button></form><p id="status" role="status"></p><small>Compte local uniquement. Les anciens profils sans mot de passe peuvent être protégés à leur première connexion. Utilise un mot de passe différent de tes comptes Internet.</small></main><script>const $=id=>document.getElementById(id);async function go(action){if(!$(\'f\').reportValidity())return;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action,name:$(\'name\').value,password:$(\'pw\').value})});const data=await r.json();if(!r.ok)throw Error(data.error);location.search=\'?profil=\'+encodeURIComponent(data.session)}catch(e){$(\'status\').textContent=e.message||\'Connexion impossible.\'}}$(\'f\').onsubmit=e=>{e.preventDefault();go(\'login\')};$(\'create\').onclick=()=>go(\'create\');</script></html>'
+        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><title>CODIS — Connexion</title><style>body{background:#101923;color:#e5edf6;font:16px Segoe UI,Arial;display:grid;place-items:center;min-height:95vh}main{width:min(440px,90vw);background:#1b2c40;padding:24px;border-radius:14px}button,input{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:12px;border-radius:6px;border:1px solid #567;background:#263e55;color:white}button{cursor:pointer}</style><main><h1>CODIS Console V73.0</h1><h2>Espace joueur local</h2><form id="f"><label>Pseudonyme<input id="name" maxlength="24" required autocomplete="username"></label><label>Mot de passe<input id="pw" type="password" maxlength="128" minlength="8" required autocomplete="current-password"></label><button type="submit">Se connecter</button><button type="button" id="create">Créer un compte</button></form><p id="status" role="status"></p><small>Compte local uniquement. Les anciens profils sans mot de passe peuvent être protégés à leur première connexion. Utilise un mot de passe différent de tes comptes Internet.</small></main><script>const $=id=>document.getElementById(id);async function go(action){if(!$(\'f\').reportValidity())return;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action,name:$(\'name\').value,password:$(\'pw\').value})});const data=await r.json();if(!r.ok)throw Error(data.error);location.search=\'?profil=\'+encodeURIComponent(data.session)}catch(e){$(\'status\').textContent=e.message||\'Connexion impossible.\'}}$(\'f\').onsubmit=e=>{e.preventDefault();go(\'login\')};$(\'create\').onclick=()=>go(\'create\');</script></html>'
         saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
         lock = threading.Lock()
         def read_saves(saves):
@@ -322,7 +322,7 @@ class BirdyControl(tk.Tk):
         tk.Label(top, text="VERSION 3.0  •  MODE DÉMONSTRATION",
                  bg="#142235", fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="right", padx=24)
 
-        tk.Button(top, text="CODIS Update • 72.5", command=lambda: self.check_update(True)).pack(side="right", padx=8)
+        tk.Button(top, text="CODIS Update • 73.0", command=lambda: self.check_update(True)).pack(side="right", padx=8)
 
         main = tk.Frame(self, bg=BG)
         main.pack(fill="both", expand=True)
