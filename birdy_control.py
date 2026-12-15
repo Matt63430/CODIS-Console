@@ -24,7 +24,7 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (73, 0, 0)
+CODIS_VERSION = (73, 2, 0)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
@@ -133,7 +133,7 @@ class BirdyControl(tk.Tk):
     def start_link(self):
         app = self
         html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
-        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><title>CODIS — Connexion</title><style>body{background:#101923;color:#e5edf6;font:16px Segoe UI,Arial;display:grid;place-items:center;min-height:95vh}main{width:min(440px,90vw);background:#1b2c40;padding:24px;border-radius:14px}button,input{display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:12px;border-radius:6px;border:1px solid #567;background:#263e55;color:white}button{cursor:pointer}</style><main><h1>CODIS Console V73.0</h1><h2>Espace joueur local</h2><form id="f"><label>Pseudonyme<input id="name" maxlength="24" required autocomplete="username"></label><label>Mot de passe<input id="pw" type="password" maxlength="128" minlength="8" required autocomplete="current-password"></label><button type="submit">Se connecter</button><button type="button" id="create">Créer un compte</button></form><p id="status" role="status"></p><small>Compte local uniquement. Les anciens profils sans mot de passe peuvent être protégés à leur première connexion. Utilise un mot de passe différent de tes comptes Internet.</small></main><script>const $=id=>document.getElementById(id);async function go(action){if(!$(\'f\').reportValidity())return;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action,name:$(\'name\').value,password:$(\'pw\').value})});const data=await r.json();if(!r.ok)throw Error(data.error);location.search=\'?profil=\'+encodeURIComponent(data.session)}catch(e){$(\'status\').textContent=e.message||\'Connexion impossible.\'}}$(\'f\').onsubmit=e=>{e.preventDefault();go(\'login\')};$(\'create\').onclick=()=>go(\'create\');</script></html>'
+        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CODIS — Account Connect</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#23445e,#09111c 70%);color:#eaf3ff;font:16px Segoe UI,Arial}main{width:min(460px,94vw);padding:32px;background:#142334;border:1px solid #38536c;border-radius:20px;box-shadow:0 20px 70px #0008}h1{margin:8px 0}small,p{color:#aabed2}label{display:block;margin:14px 0}input:not([type=checkbox]),button{width:100%;padding:12px;border:1px solid #45617c;border-radius:8px;background:#0d1927;color:white;font:inherit}button{cursor:pointer;margin-top:8px;background:#236a9c}button.secondary{background:#20364a}input{margin-top:5px} [hidden]{display:none!important}#status{white-space:pre-wrap;overflow-wrap:anywhere}</style><main><small>CODIS CONSOLE ULTIMATE / V73.2</small><h1>Account Connect</h1><p id="heading">Connexion à ton espace joueur</p><form id="f"><label id="nick" hidden>Pseudonyme<input id="name" maxlength="24"></label><label>Adresse e-mail ou ancien pseudonyme<input id="identity" required maxlength="254" autocomplete="username"></label><label id="recovery" hidden>Code de récupération<input id="code" autocomplete="off"></label><label>Mot de passe<input id="pw" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label><label><input id="show" type="checkbox"> Afficher le mot de passe</label><label><input id="remember" type="checkbox"> Mémoriser mon identifiant sur ce PC</label><button id="submit">Se connecter</button></form><button class="secondary" id="create">Créer un compte</button><button class="secondary" id="reset">Mot de passe oublié</button><button class="secondary" id="login">Retour à la connexion</button><p id="status" role="status"></p><button id="continue" hidden>Accéder au jeu</button><small>Compte local. Aucun e-mail envoyé. Utilise un mot de passe propre au jeu. Conserve ton code de récupération hors du jeu.</small></main><script>const $=id=>document.getElementById(id);let mode=\'login\',session=\'\';function select(m){mode=m;$(\'nick\').hidden=m!==\'create\';$(\'name\').required=m===\'create\';$(\'recovery\').hidden=m!==\'reset\';$(\'code\').required=m===\'reset\';$(\'submit\').textContent={login:\'Se connecter\',create:\'Créer mon compte\',reset:\'Réinitialiser\'}[m];$(\'heading\').textContent=$(\'submit\').textContent;$(\'status\').textContent=\'\';$(\'pw\').autocomplete=m===\'login\'?\'current-password\':\'new-password\'}$(\'create\').onclick=()=>select(\'create\');$(\'reset\').onclick=()=>select(\'reset\');$(\'login\').onclick=()=>select(\'login\');$(\'show\').onchange=()=>{$(\'pw\').type=$(\'show\').checked?\'text\':\'password\'};function enter(){location.search=\'?profil=\'+encodeURIComponent(session)}$(\'continue\').onclick=enter;fetch(\'remember\').then(r=>r.json()).then(d=>{if(d.identity){$(\'identity\').value=d.identity;$(\'remember\').checked=true}}).catch(()=>{});$(\'f\').onsubmit=async e=>{e.preventDefault();$(\'submit\').disabled=true;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action:mode,name:$(\'name\').value,identity:$(\'identity\').value,password:$(\'pw\').value,code:$(\'code\').value,remember:$(\'remember\').checked})});const d=await r.json();if(!r.ok)throw Error(d.error);session=d.session;if(d.recovery){$(\'status\').textContent=\'Conserve ce code de récupération (affiché une seule fois) : \'+d.recovery;$(\'continue\').hidden=false;$(\'f\').hidden=true;for(const id of [\'create\',\'reset\',\'login\'])$(id).hidden=true}else enter()}catch(e){$(\'status\').textContent=e.message}finally{$(\'submit\').disabled=false}};</script></html>'
         saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
         lock = threading.Lock()
         def read_saves(saves):
@@ -143,6 +143,7 @@ class BirdyControl(tk.Tk):
         def read_profiles():
             return json.loads(profiles.read_text(encoding="utf-8")) if profiles.exists() else []
         sessions = {}
+        remembered = saves.parent / "identifiant.json"
         def password_hash(password, salt):
             return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600000).hex()
         class Handler(BaseHTTPRequestHandler):
@@ -163,6 +164,9 @@ class BirdyControl(tk.Tk):
                     page = html if profile_id else gate
                     self.reply(page.encode(), "text/html; charset=utf-8")
                 elif path == "/" + app.token + "/acks": self.reply(json.dumps(list(app.confirmed.copy())).encode())
+                elif path == "/" + app.token + "/remember":
+                    with lock:
+                        self.reply(remembered.read_bytes() if remembered.exists() else b"{}")
                 elif path == "/" + app.token + "/profiles":
                     try:
                         self.reply(b"[]")
@@ -189,27 +193,39 @@ class BirdyControl(tk.Tk):
                         n = int(self.headers.get("Content-Length", 0))
                         if not 0 < n <= 2048: raise ValueError()
                         v = json.loads(self.rfile.read(n))
-                        name = v["name"].strip(); password = v["password"]
-                        if not 2 <= len(name) <= 24 or not all(c.isalnum() or c in " _-" for c in name): raise ValueError()
-                        if not isinstance(password, str) or not 8 <= len(password) <= 128: raise ValueError()
+                        identity = v["identity"].strip().casefold(); name = v.get("name", "").strip(); password = v["password"]
+                        if not 2 <= len(identity) <= 254 or not isinstance(password, str) or not 8 <= len(password) <= 128: raise ValueError("Identifiant ou mot de passe invalide.")
                         import uuid
                         with lock:
                             data = read_profiles()
-                            item = next((x for x in data if x["name"].casefold() == name.casefold()), None)
-                            if v.get("action") == "create":
-                                if item: raise ValueError("Ce pseudonyme existe déjà. Utilise Se connecter.")
+                            item = next((x for x in data if identity in (x["name"].casefold(), x.get("email", "").casefold())), None)
+                            action = v.get("action")
+                            recovery = None
+                            if action == "create":
+                                if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", identity): raise ValueError("Adresse e-mail invalide.")
+                                if not 2 <= len(name) <= 24 or not all(c.isalnum() or c in " _-" for c in name): raise ValueError("Pseudonyme invalide.")
+                                if item or any(x["name"].casefold() == name.casefold() for x in data): raise ValueError("Identifiant déjà utilisé.")
                                 if len(data) >= 20: raise ValueError("Limite de 20 profils atteinte.")
-                                item = {"id": uuid.uuid4().hex, "name": name}; data.append(item)
-                            elif v.get("action") != "login" or not item: raise ValueError("Profil introuvable. Crée un compte.")
-                            if "hash" in item:
-                                if not secrets.compare_digest(item["hash"], password_hash(password, item["salt"])): raise ValueError("Mot de passe incorrect.")
-                            else:
+                                item = {"id": uuid.uuid4().hex, "name": name, "email": identity}; data.append(item)
+                            elif not item or action not in ("login", "reset"): raise ValueError("Identifiant ou mot de passe incorrect.")
+                            if action == "reset":
+                                if not item.get("recovery_hash") or not secrets.compare_digest(item["recovery_hash"], hashlib.sha256(v.get("code", "").strip().encode()).hexdigest()): raise ValueError("Code de récupération invalide.")
+                                for key in list(sessions):
+                                    if sessions[key] == item["id"]: sessions.pop(key)
+                            elif "hash" in item and not secrets.compare_digest(item["hash"], password_hash(password, item["salt"])): raise ValueError("Identifiant ou mot de passe incorrect.")
+                            if action in ("create", "reset") or "hash" not in item:
                                 item["salt"] = secrets.token_hex(16); item["hash"] = password_hash(password, item["salt"])
-                                profiles.parent.mkdir(parents=True, exist_ok=True)
-                                tmp = profiles.with_suffix(".tmp")
-                                tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8"); tmp.replace(profiles)
+                            if action == "reset" or not item.get("recovery_hash"):
+                                recovery = secrets.token_urlsafe(24)
+                                item["recovery_hash"] = hashlib.sha256(recovery.encode()).hexdigest()
+                            profiles.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = profiles.with_suffix(".tmp")
+                            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8"); tmp.replace(profiles)
+                            if v.get("remember"):
+                                remembered.write_text(json.dumps({"identity": identity}), encoding="utf-8")
+                            else: remembered.unlink(missing_ok=True)
                             session = secrets.token_hex(32); sessions[session] = item["id"]
-                        self.reply(json.dumps({"session":session}).encode())
+                        self.reply(json.dumps({"session":session,"recovery":recovery}).encode())
                     except ValueError as e: self.reply(json.dumps({"error":str(e) or "Pseudonyme de 2 à 24 caractères et mot de passe de 8 caractères minimum."}).encode(), code=400)
                     except Exception: self.reply(json.dumps({"error":"Impossible de lire ou enregistrer les profils sur le PC."}).encode(), code=500)
                     return
