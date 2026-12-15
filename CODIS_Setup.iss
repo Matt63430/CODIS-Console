@@ -4,6 +4,7 @@
 #endif
 #define MyAppExeName "CODIS.exe"
 [Setup]
+SetupIconFile=CODIS.ico
 AppId={{CBC03050-5F8A-4012-AAB2-CD53C476392F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
