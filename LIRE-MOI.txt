@@ -1,0 +1,14 @@
+CODIS V75.7.2 — Auto Update
+Remplacer les six fichiers du dépôt à sa racine : birdy_control.py, jeu.html,
+CODIS_Setup.iss, setup-banner.bmp, setup-small.bmp, setup-icon.ico.
+Le workflow existant doit compiler dist\CODIS.exe puis CODIS_Setup.iss avec /DMyAppVersion=75.7.2.
+Le téléchargement automatique est activé par défaut ; le menu Mise à jour permet de le désactiver.
+Seules les releases stables GitHub plus récentes avec digest SHA-256 sont acceptées.
+L'installation nécessite une confirmation et la version Windows compilée.
+La sauvegarde SQLite avant installation se trouve dans LOCALAPPDATA\CODIS Console\backups.
+Le fichier de sauvegarde est remplacé à chaque mise à jour. Les autres données restent à leur emplacement.
+Le nouvel installateur propose de relancer CODIS en fin d'installation. Fermer les anciennes fenêtres navigateur.
+Tester sur Windows avant publication ; l'installateur Inno Setup n'a pas été compilé ici.
+Pour tester le cycle de mise à jour, publier une version stable ultérieure après avoir installé 75.7.2.
+
+V75.7.2 : connexion et Birdy Control 3.1 modernisés, nouveaux visuels Inno Setup.

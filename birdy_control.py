@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 import re, hashlib, tempfile
 from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
-import csv, random, sqlite3
+import csv, random, sqlite3, sys, shutil
 
 try:
     from serial.tools import list_ports
@@ -24,7 +24,7 @@ BLUE = "#2784b8"
 GREEN = "#3a9b70"
 AMBER = "#d69a43"
 
-CODIS_VERSION = (75, 6, 1)
+CODIS_VERSION = (75, 7, 2)
 RELEASE_PAGE = "https://github.com/Matt63430/CODIS-Console/releases/latest"
 RELEASE_API = "https://api.github.com/repos/Matt63430/CODIS-Console/releases/latest"
 
@@ -40,7 +40,7 @@ def witness_choice(question, choices, history):
 
 
 def find_update():
-    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/73.0", "Accept": "application/vnd.github+json"})
+    req = Request(RELEASE_API, headers={"User-Agent": "CODIS-Update/75.7.2", "Accept": "application/vnd.github+json"})
     with urlopen(req, timeout=8) as response:
         data = json.loads(response.read(2000000))
     match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", data.get("tag_name", ""))
@@ -60,7 +60,7 @@ def download_update(info):
     folder = Path(tempfile.mkdtemp(prefix="codis-update-")); target = folder / "CODIS_Setup.exe"
     h = hashlib.sha256(); count = 0
     try:
-        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/73.0"}), timeout=30) as r, target.open("wb") as f:
+        with urlopen(Request(url, headers={"User-Agent":"CODIS-Update/75.7.2"}), timeout=30) as r, target.open("wb") as f:
             if urlsplit(r.geturl()).scheme != "https": raise ValueError("HTTPS requis")
             while chunk := r.read(65536):
                 count += len(chunk)
@@ -113,7 +113,7 @@ def credit_state(db, ident, legacy, data=None, revision=None):
 class BirdyControl(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Birdy Control 3.0 — Démonstration")
+        self.title("Birdy Control 3.1 — Démonstration")
         self.geometry("1180x760")
         self.minsize(980, 650)
         self.configure(bg=BG)
@@ -133,56 +133,75 @@ class BirdyControl(tk.Tk):
         self.tone_mode = 0
         self._style()
         self._layout()
-        self.show_page("Accueil")
         self.inbox = queue.Queue()
         self.ack_inbox = queue.Queue()
         self.linked = {}
         self.confirmed = set()
         self.token = secrets.token_urlsafe(24)
         self.start_link()
+        self.show_page("Accueil")
         self.after(250, self.poll_link)
         self.after(600, self.open_game)
         self.update_results = queue.Queue()
         self.update_busy = False
-        self.after(1500, self.check_update)
+        self.update_ready = None
+        self.update_status = "En attente"
+        self.update_commands = queue.Queue()
+        self.update_pref = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "update-settings.json"
+        try: self.auto_update = json.loads(self.update_pref.read_text())["auto"] is True
+        except Exception: self.auto_update = True
+        if self.auto_update: self.after(1500, self.check_update)
         self.after(300, self.poll_update)
 
     def check_update(self, manual=False):
-        if self.update_busy: return
+        if self.update_busy or self.update_ready: return
         self.update_busy = True
+        self.update_status = "Recherche de mise à jour…"
         def worker():
-            try: self.update_results.put((manual, find_update(), False))
-            except Exception: self.update_results.put((manual, None, True))
+            try:
+                info = find_update()
+                if not info: self.update_results.put(("none", None, False)); return
+                self.update_status = "Téléchargement de " + info[0] + "…"
+                self.update_results.put(("ready", (info, download_update(info)), False))
+            except Exception: self.update_results.put(("error", None, True))
         threading.Thread(target=worker, daemon=True).start()
 
     def poll_update(self):
         try:
-            manual, version, error = self.update_results.get_nowait()
+            action, value = self.update_commands.get_nowait()
+            if action == "check": self.check_update(True)
+            elif action == "auto":
+                self.update_pref.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.update_pref.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"auto": value}))
+                tmp.replace(self.update_pref)
+                self.auto_update = value
+            elif action == "install" and self.update_ready:
+                if not getattr(sys, "frozen", False):
+                    self.update_status = "Installation disponible uniquement dans la version Windows compilée."
+                elif messagebox.askyesno("CODIS Update", "Partie sauvegardée. Ferme les autres fenêtres de jeu. Installer et relancer CODIS ?"):
+                    info, target = self.update_ready
+                    if "sha256:" + hashlib.sha256(target.read_bytes()).hexdigest() != info[1]:
+                        raise ValueError("Intégrité incorrecte")
+                    subprocess.Popen([str(target)])
+                    self.destroy(); return
+        except queue.Empty: pass
+        except Exception: self.update_status = "Action impossible. Réessaie."
+        try: action, value, error = self.update_results.get_nowait()
         except queue.Empty: pass
         else:
             self.update_busy = False
-            if manual == "download":
-                if error: messagebox.showerror("CODIS Update", "Téléchargement ou vérification impossible. Aucun installateur lancé.")
-                elif messagebox.askyesno("CODIS Update", "Fichier vérifié. Sauvegarde ta partie et ferme la fenêtre du jeu avant de confirmer. Lancer l’installateur et fermer Birdy Control ?"):
-                    try:
-                        subprocess.Popen([str(version)])
-                        self.destroy(); return
-                    except OSError: messagebox.showerror("CODIS Update", "Impossible de lancer l’installateur.")
-            elif version:
-                if messagebox.askyesno("CODIS Update", f"Version {version[0]} disponible.\nTélécharger depuis GitHub et vérifier SHA-256 ?"):
-                    self.update_busy = True
-                    def worker():
-                        try: self.update_results.put(("download", download_update(version), False))
-                        except Exception: self.update_results.put(("download", None, True))
-                    threading.Thread(target=worker, daemon=True).start()
-            elif manual:
-                messagebox.showinfo("CODIS Update", "Vérification indisponible. Réessaie plus tard." if error else "Aucune nouvelle version stable disponible.")
+            if action == "ready":
+                self.update_ready = value
+                self.update_status = value[0][0] + " téléchargée et vérifiée. Ouvre Mise à jour dans le jeu."
+            elif error: self.update_status = "Vérification ou téléchargement impossible."
+            else: self.update_status = "Aucune nouvelle version stable."
         self.after(300, self.poll_update)
 
     def start_link(self):
         app = self
         html = Path(__file__).with_name("jeu.html").read_text(encoding="utf-8")
-        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CODIS — Account Connect</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#23445e,#09111c 70%);color:#eaf3ff;font:16px Segoe UI,Arial}main{width:min(460px,94vw);padding:32px;background:#142334;border:1px solid #38536c;border-radius:20px;box-shadow:0 20px 70px #0008}h1{margin:8px 0}small,p{color:#aabed2}label{display:block;margin:14px 0}input:not([type=checkbox]),button{width:100%;padding:12px;border:1px solid #45617c;border-radius:8px;background:#0d1927;color:white;font:inherit}button{cursor:pointer;margin-top:8px;background:#236a9c}button.secondary{background:#20364a}input{margin-top:5px} [hidden]{display:none!important}#status{white-space:pre-wrap;overflow-wrap:anywhere}</style><main><small>CODIS CONSOLE ULTIMATE / V75.6.1</small><h1>Account Connect</h1><p id="heading">Connexion à ton espace joueur</p><form id="f"><label id="nick" hidden>Pseudonyme<input id="name" maxlength="24"></label><label>Adresse e-mail ou ancien pseudonyme<input id="identity" required maxlength="254" autocomplete="username"></label><label id="recovery" hidden>Code de récupération<input id="code" autocomplete="off"></label><label>Mot de passe<input id="pw" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label><label><input id="show" type="checkbox"> Afficher le mot de passe</label><label><input id="remember" type="checkbox"> Se souvenir de moi — connexion automatique sur ce PC personnel</label><button id="submit">Se connecter</button></form><button class="secondary" id="create">Créer un compte</button><button class="secondary" id="reset">Mot de passe oublié</button><button class="secondary" id="login">Retour à la connexion</button><p id="status" role="status"></p><button id="continue" hidden>Accéder au jeu</button><small>Compte local. Aucun e-mail envoyé. Utilise un mot de passe propre au jeu. Conserve ton code de récupération hors du jeu.</small></main><script>const $=id=>document.getElementById(id);let mode=\'login\',session=\'\';function select(m){mode=m;$(\'nick\').hidden=m!==\'create\';$(\'name\').required=m===\'create\';$(\'recovery\').hidden=m!==\'reset\';$(\'code\').required=m===\'reset\';$(\'submit\').textContent={login:\'Se connecter\',create:\'Créer mon compte\',reset:\'Réinitialiser\'}[m];$(\'heading\').textContent=$(\'submit\').textContent;$(\'status\').textContent=\'\';$(\'pw\').autocomplete=m===\'login\'?\'current-password\':\'new-password\'}$(\'create\').onclick=()=>select(\'create\');$(\'reset\').onclick=()=>select(\'reset\');$(\'login\').onclick=()=>select(\'login\');$(\'show\').onchange=()=>{$(\'pw\').type=$(\'show\').checked?\'text\':\'password\'};function enter(){location.search=\'?profil=\'+encodeURIComponent(session)}$(\'continue\').onclick=enter;fetch(\'remember\',{method:\'POST\'}).then(r=>r.json()).then(d=>{if(d.identity&&!$(\'identity\').value)$(\'identity\').value=d.identity;if(d.session&&mode===\'login\'&&!$(\'pw\').value){session=d.session;enter()}}).catch(()=>{});$(\'f\').onsubmit=async e=>{e.preventDefault();$(\'submit\').disabled=true;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action:mode,name:$(\'name\').value,identity:$(\'identity\').value,password:$(\'pw\').value,code:$(\'code\').value,remember:$(\'remember\').checked})});const d=await r.json();if(!r.ok)throw Error(d.error);session=d.session;if(d.recovery){$(\'status\').textContent=\'Conserve ce code de récupération (affiché une seule fois) : \'+d.recovery;$(\'continue\').hidden=false;$(\'f\').hidden=true;for(const id of [\'create\',\'reset\',\'login\'])$(id).hidden=true}else enter()}catch(e){$(\'status\').textContent=e.message}finally{$(\'submit\').disabled=false}};</script></html>'
+        gate = '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CODIS — Account Connect</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#23445e,#09111c 70%);color:#eaf3ff;font:16px Segoe UI,Arial}main{width:min(460px,94vw);padding:32px;background:#142334;border:1px solid #38536c;border-radius:20px;box-shadow:0 20px 70px #0008}h1{margin:8px 0}small,p{color:#aabed2}label{display:block;margin:14px 0}input:not([type=checkbox]),button{width:100%;padding:12px;border:1px solid #45617c;border-radius:8px;background:#0d1927;color:white;font:inherit}button{cursor:pointer;margin-top:8px;background:#236a9c}button.secondary{background:#20364a}input{margin-top:5px} [hidden]{display:none!important}#status{white-space:pre-wrap;overflow-wrap:anywhere}body{background:#e8edf3;color:#17283b;display:grid;grid-template-columns:minmax(260px,1fr) minmax(350px,540px);padding:clamp(18px,5vw,72px);gap:40px;align-items:center;font:15px Segoe UI,Arial}aside{max-width:500px;justify-self:center}aside h2{font-size:clamp(30px,5vw,58px);letter-spacing:-2px;margin:18px 0}aside p{line-height:1.6}aside .mark{display:inline-block;background:#173c60;color:white;padding:12px 16px;border-radius:6px;font-weight:700;letter-spacing:2px}main{width:100%;background:white;color:#17283b;border:1px solid #d5dee8;border-radius:12px;box-shadow:0 12px 40px #173c6014;padding:32px}small,p{color:#53677b}input:not([type=checkbox]){background:#f8fafc;color:#17283b;border:1px solid #b9c8d8}button{background:#174d79;border:1px solid #174d79;color:white}button.secondary{background:#fff;color:#174d79;border:1px solid #c5d2df}input:focus-visible,button:focus-visible{outline:3px solid #7db6eb;outline-offset:2px}label{line-height:1.45}#status{color:#9a3412}@media(max-width:760px){body{grid-template-columns:1fr;gap:18px;padding:18px}aside h2{font-size:28px}aside p{display:none}}</style><aside><span class="mark">CODIS / JEU</span><h2>Espace joueur</h2><p>Retrouvez votre console, vos préférences et vos sauvegardes locales.</p><small>SIMULATION INDÉPENDANTE • AUCUN SERVICE RÉEL</small></aside><main><small>CODIS CONSOLE ULTIMATE / V75.7.2</small><h1>Connexion sécurisée</h1><p id="heading">Connexion à ton espace joueur</p><form id="f"><label id="nick" hidden>Pseudonyme<input id="name" maxlength="24"></label><label>Adresse e-mail ou ancien pseudonyme<input id="identity" required maxlength="254" autocomplete="username"></label><label id="recovery" hidden>Code de récupération<input id="code" autocomplete="off"></label><label>Mot de passe<input id="pw" type="password" minlength="8" maxlength="128" required autocomplete="current-password"></label><label><input id="show" type="checkbox"> Afficher le mot de passe</label><label><input id="remember" type="checkbox"> Se souvenir de moi — connexion automatique sur ce PC personnel</label><button id="submit">Se connecter</button></form><button class="secondary" id="create">Créer un compte</button><button class="secondary" id="reset">Mot de passe oublié</button><button class="secondary" id="login" hidden>Retour à la connexion</button><p id="status" role="status"></p><button id="continue" hidden>Accéder au jeu</button><small>Compte local. Aucun e-mail envoyé. Utilise un mot de passe propre au jeu. Conserve ton code de récupération hors du jeu.</small></main><script>const $=id=>document.getElementById(id);let mode=\'login\',session=\'\';function select(m){mode=m;$(\'login\').hidden=m===\'login\';$(\'nick\').hidden=m!==\'create\';$(\'name\').required=m===\'create\';$(\'recovery\').hidden=m!==\'reset\';$(\'code\').required=m===\'reset\';$(\'submit\').textContent={login:\'Se connecter\',create:\'Créer mon compte\',reset:\'Réinitialiser\'}[m];$(\'heading\').textContent=$(\'submit\').textContent;$(\'status\').textContent=\'\';$(\'pw\').autocomplete=m===\'login\'?\'current-password\':\'new-password\'}$(\'create\').onclick=()=>select(\'create\');$(\'reset\').onclick=()=>select(\'reset\');$(\'login\').onclick=()=>select(\'login\');$(\'show\').onchange=()=>{$(\'pw\').type=$(\'show\').checked?\'text\':\'password\'};function enter(){location.search=\'?profil=\'+encodeURIComponent(session)}$(\'continue\').onclick=enter;fetch(\'remember\',{method:\'POST\'}).then(r=>r.json()).then(d=>{if(d.identity&&!$(\'identity\').value)$(\'identity\').value=d.identity;if(d.session&&mode===\'login\'&&!$(\'pw\').value){session=d.session;enter()}}).catch(()=>{});$(\'f\').onsubmit=async e=>{e.preventDefault();$(\'submit\').disabled=true;try{const r=await fetch(\'profiles\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({action:mode,name:$(\'name\').value,identity:$(\'identity\').value,password:$(\'pw\').value,code:$(\'code\').value,remember:$(\'remember\').checked})});const d=await r.json();if(!r.ok)throw Error(d.error);session=d.session;if(d.recovery){$(\'status\').textContent=\'Conserve ce code de récupération (affiché une seule fois) : \'+d.recovery;$(\'continue\').hidden=false;$(\'f\').hidden=true;for(const id of [\'create\',\'reset\',\'login\'])$(id).hidden=true}else enter()}catch(e){$(\'status\').textContent=e.message}finally{$(\'submit\').disabled=false}};</script></html>'
         saves = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CODIS Console" / "parties.json"
         lock = threading.Lock()
         def read_saves(saves):
@@ -258,6 +277,11 @@ class BirdyControl(tk.Tk):
                     with lock: profile_id = sessions.get(ident)
                     page = html if profile_id else gate
                     self.reply(page.encode(), "text/html; charset=utf-8")
+                elif path == "/" + app.token + "/update-status":
+                    try:
+                        with lock: self.profile_saves()
+                        self.reply(json.dumps({"status": app.update_status, "ready": bool(app.update_ready), "auto": app.auto_update}).encode())
+                    except Exception: self.reply(b"{}", code=403)
                 elif path == "/" + app.token + "/acks": self.reply(json.dumps(list(app.confirmed.copy())).encode())
                 elif path == "/" + app.token + "/remember":
                     with lock:
@@ -287,6 +311,26 @@ class BirdyControl(tk.Tk):
                     except Exception: self.reply(b"{}", code=500)
                 else: self.reply(b"{}", code=404)
             def do_POST(self):
+                if self.path == "/" + app.token + "/update-action":
+                    try:
+                        n = int(self.headers.get("Content-Length", 0))
+                        if not 0 < n <= 256: raise ValueError()
+                        data = json.loads(self.rfile.read(n))
+                        action = data.get("action"); value = data.get("value")
+                        with lock:
+                            self.profile_saves()
+                            if action not in ("check", "auto", "install") or (action == "auto" and type(value) is not bool): raise ValueError()
+                            if action == "install":
+                                if not app.update_ready: raise ValueError()
+                                db = saves.parent / "credits.sqlite3"
+                                backup = saves.parent / "backups"
+                                backup.mkdir(exist_ok=True)
+                                if db.exists():
+                                    with sqlite3.connect(db) as src, sqlite3.connect(backup / "before-update.sqlite3") as dst: src.backup(dst)
+                            app.update_commands.put((action, value))
+                        self.reply(b'{"ok":true}')
+                    except Exception: self.reply(b'{}', code=400)
+                    return
                 if self.path == "/" + app.token + "/witness-ai":
                     try:
                         with lock: self.profile_saves()
@@ -460,12 +504,12 @@ class BirdyControl(tk.Tk):
         top = tk.Frame(self, bg="#142235", height=72)
         top.pack(fill="x")
         top.pack_propagate(False)
-        tk.Label(top, text="BIRDY CONTROL", bg="#142235", fg=TEXT,
+        tk.Label(top, text="BIRDY CONTROL  /  STUDIO", bg="#142235", fg=TEXT,
                  font=("Segoe UI", 20, "bold")).pack(side="left", padx=24)
-        tk.Label(top, text="VERSION 3.0  •  MODE DÉMONSTRATION",
+        tk.Label(top, text="3.1  |  SIMULATION LOCALE",
                  bg="#142235", fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="right", padx=24)
 
-        tk.Button(top, text="CODIS Update • 73.0", command=lambda: self.check_update(True)).pack(side="right", padx=8)
+        tk.Button(top, text="CODIS Update • 75.7.2", command=lambda: self.check_update(True)).pack(side="right", padx=8)
 
         main = tk.Frame(self, bg=BG)
         main.pack(fill="both", expand=True)
@@ -590,14 +634,14 @@ class BirdyControl(tk.Tk):
         self.battery=100; self.pager_menu=4; self.draw_pager()
 
     def page_home(self):
-        self.heading("Tableau de bord", "Vue d'ensemble • valeurs simulées tant qu'aucun appareil n'est connecté")
+        self.heading("Tableau de bord", "Tableau de supervision du jeu • aucune liaison matérielle")
         cards = tk.Frame(self.area, bg=BG)
         cards.pack(fill="x")
         for title, val, sub, color in [
             ("APPAREIL", self.device_name, "Profil local", BLUE),
             ("BATTERIE", f"{self.battery} %", "Simulation", GREEN),
             ("RÉSEAU", f"{self.signal}/5", "Signal simulé", BLUE),
-            ("LIAISON", "Simulation" if self.simulation else "Hors ligne", "USB non piloté", AMBER),
+            ("SERVEUR LOCAL", "Actif" if getattr(self, "server", None) else "Indisponible", "Jeu sur cet ordinateur", GREEN if getattr(self, "server", None) else AMBER),
         ]:
             c = self.panel(cards)
             c.pack(side="left", fill="x", expand=True, padx=(0, 10))
@@ -614,13 +658,16 @@ class BirdyControl(tk.Tk):
         tk.Button(p, text="Démarrer la simulation" if not self.simulation else "Arrêter la simulation",
                   command=self.toggle_sim, bg=BLUE, fg="white", relief="flat",
                   padx=16, pady=9).pack(anchor="w")
+        tk.Button(p, text="Ouvrir la console de jeu", command=self.open_game, bg=PANEL2, fg=TEXT, relief="flat", padx=16, pady=9).pack(anchor="w", pady=(8,0))
         recent = self.panel()
         recent.pack(fill="both", expand=True)
         tk.Label(recent, text="Derniers messages de démonstration", bg=PANEL, fg=TEXT,
                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        for m in self.messages[:4]:
-            tk.Label(recent, text=f"• {m[0]}  |  {m[1]} : {m[2]}",
-                     bg=PANEL, fg="#cbd7e5", wraplength=820, justify="left").pack(anchor="w", pady=5)
+        tree = ttk.Treeview(recent, columns=("date","sender","message","status"), show="headings", height=4)
+        for key, label, width in [("date","Date / heure",145),("sender","Origine",105),("message","Message fictif",330),("status","État",80)]:
+            tree.heading(key,text=label); tree.column(key,width=width,minwidth=60)
+        for m in self.messages[:4]: tree.insert("", "end", values=m)
+        tree.pack(fill="both",expand=True,pady=(10,0))
 
     def toggle_sim(self):
         self.simulation = not self.simulation
@@ -737,7 +784,7 @@ class BirdyControl(tk.Tk):
             tk.Label(p,text="• "+line,bg=PANEL,fg="#cbd7e5").pack(anchor="w",pady=8)
 
     def page_about(self):
-        self.heading("À propos", "Birdy Control 3.0 — prototype indépendant")
+        self.heading("À propos", "Birdy Control 3.1 — prototype indépendant")
         p=self.panel(); p.pack(fill="x")
         txt=("Application de démonstration non officielle et non affiliée à TPL Systèmes. "
              "Elle propose une interface locale, des données simulées, l'export CSV et une détection "
@@ -746,7 +793,7 @@ class BirdyControl(tk.Tk):
              "documentation technique autorisée correspondant exactement au modèle.")
         tk.Label(p,text=txt,bg=PANEL,fg=TEXT,wraplength=850,justify="left",
                  font=("Segoe UI",11)).pack(anchor="w")
-        tk.Label(p,text="Version 3.0.0 • Windows 11 • Hors ligne",bg=PANEL,fg=MUTED).pack(anchor="w",pady=18)
+        tk.Label(p,text="Version 3.1.0 • Windows 11 • Hors ligne",bg=PANEL,fg=MUTED).pack(anchor="w",pady=18)
 
 if __name__ == "__main__":
     BirdyControl().mainloop()
