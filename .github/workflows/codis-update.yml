@@ -28,7 +28,7 @@ jobs:
         run: python -m pip install pyinstaller pyserial
 
       - name: Compiler CODIS
-run: python -m PyInstaller --onefile --windowed --name CODIS --icon "CODIS.ico" --add-data "CODIS.ico;." --add-data "jeu.html;." birdy_control.py
+        run: python -m PyInstaller --onefile --windowed --name CODIS --icon "CODIS.ico" --add-data "CODIS.ico;." --add-data "jeu.html;." birdy_control.py
       - name: Installer Inno Setup
         run: choco install innosetup -y
 
